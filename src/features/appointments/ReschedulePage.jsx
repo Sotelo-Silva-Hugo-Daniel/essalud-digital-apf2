@@ -1,21 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { loadAvailableSlots } from '../../lib/availabilityApi'
 import { supabase } from '../../lib/supabase'
-import { availableFutureSlots, isFutureLimaSlot, limaNow } from './availability'
+import { isFutureLimaSlot } from './availability'
 
 const dateLabel = value => new Intl.DateTimeFormat('es-PE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
 const timeLabel = value => new Intl.DateTimeFormat('es-PE', { hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(`2026-01-01T${value}`))
 const weekStart = value => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7); return date.toISOString().slice(0, 10) }
 const shortDay = value => new Intl.DateTimeFormat('es-PE', { weekday: 'short', day: 'numeric' }).format(new Date(`${value}T12:00:00`))
-
-async function fetchAvailableSlots(doctorId, currentSlotId) {
-  const now = new Date()
-  const { data, error } = await supabase.from('availability_slots')
-    .select('id,appointment_date,appointment_time').eq('doctor_id', doctorId)
-    .eq('is_available', true).gte('appointment_date', limaNow(now).date)
-    .order('appointment_date').order('appointment_time')
-  return { slots: availableFutureSlots(data, currentSlotId, now), error }
-}
 
 export default function ReschedulePage({ Layout }) {
   const { appointmentId } = useParams()
@@ -49,10 +41,10 @@ export default function ReschedulePage({ Layout }) {
         return
       }
       setAppointment(data)
-      const { slots: available, error: slotsError } = await fetchAvailableSlots(data.availability_slots.doctor_id, data.availability_slots.id)
+      const { slots: available, error: slotsError, setupError } = await loadAvailableSlots(data.availability_slots.doctor_id, data.availability_slots.id)
       if (!active) return
       setLoading(false)
-      if (slotsError) { setSlots([]); setSlotsLoadError(true); setError('No pudimos actualizar los horarios. Inténtalo nuevamente.') }
+      if (slotsError || (setupError && available.length === 0)) { setSlots([]); setSlotsLoadError(true); setError('') }
       else { setSlots(available); setSlotsLoadError(false); setSelectedDate(available[0]?.appointment_date || ''); setSelectedId(''); setWeekIndex(0) }
     }
     load()
@@ -129,16 +121,15 @@ export default function ReschedulePage({ Layout }) {
       <p>{dateLabel(appointment.availability_slots.appointment_date)} · {timeLabel(appointment.availability_slots.appointment_time)}</p>
     </section>}
     {!loading && appointment && stage === 'select' && <>
-      <h2 className="section-heading">Elige otro horario</h2>
-      {slots.length === 0 ? !slotsLoadError && <div className="empty-state" role="status"><h2>No hay horarios disponibles</h2><p>Conserva tu cita actual y vuelve a consultar más tarde.</p></div> : <>
+      <div className="reschedule-title-row"><h2 className="section-heading">Elige otro horario</h2>{slots.length > 0 && <button type="button" className="refresh-availability" disabled={checking} onClick={refreshSlots}><span aria-hidden="true">↻</span> Actualizar</button>}</div>
+      {slots.length === 0 ? <div className="empty-state reschedule-empty" role="status"><h2>{slotsLoadError ? 'No pudimos actualizar la agenda' : 'No hay horarios disponibles'}</h2><p>{slotsLoadError ? 'Comprueba tu conexión y vuelve a intentarlo.' : 'Conserva tu cita actual y vuelve a consultar más tarde.'}</p><button type="button" className="refresh-availability" onClick={refreshSlots}><span aria-hidden="true">↻</span> Actualizar horarios disponibles</button></div> : <>
         <div className="week-navigation" aria-label="Cambiar semana"><button type="button" disabled={checking || weekIndex === 0} onClick={() => changeWeek(weekIndex - 1)} aria-label="Semana anterior">‹</button><strong>Semana del {new Intl.DateTimeFormat('es-PE', { day: 'numeric', month: 'long' }).format(new Date(`${weeks[weekIndex]}T12:00:00`))}</strong><button type="button" disabled={checking || weekIndex === weeks.length - 1} onClick={() => changeWeek(weekIndex + 1)} aria-label="Semana siguiente">›</button></div>
         <div className="reschedule-days" role="group" aria-label="Días con horarios disponibles">{visibleDates.map(date => <button type="button" key={date} disabled={checking} className={date === selectedDate ? 'active' : ''} aria-pressed={date === selectedDate} onClick={() => { setSelectedDate(date); setSelectedId(''); setError('') }}>{shortDay(date)}</button>)}</div>
         <h3 className="hours-heading">Horas disponibles · {dateLabel(selectedDate)}</h3>
         <div className="reschedule-slots" role="group" aria-label={`Horas disponibles para ${dateLabel(selectedDate)}`}>{visibleSlots.map(slot =>
           <button type="button" key={slot.id} disabled={checking} className={slot.id === selectedId ? 'slot-choice active' : 'slot-choice'} aria-pressed={slot.id === selectedId} onClick={() => { setSelectedId(slot.id); setError('') }}>{timeLabel(slot.appointment_time)}</button>)}</div>
+        <div className="reschedule-bottom"><p aria-live="polite">{chosen ? `Nuevo horario: ${dateLabel(chosen.appointment_date)}, ${timeLabel(chosen.appointment_time)}` : 'Selecciona una hora para continuar.'}</p><button type="button" className="primary-button" disabled={!chosen || checking} onClick={reviewSelection}>{checking ? 'Verificando horario…' : 'Revisar cambio'}</button></div>
       </>}
-      <button type="button" className="text-action" disabled={checking} onClick={refreshSlots}>Actualizar horarios disponibles</button>
-      <div className="reschedule-bottom"><p aria-live="polite">{chosen ? `Nuevo horario: ${dateLabel(chosen.appointment_date)}, ${timeLabel(chosen.appointment_time)}` : 'Selecciona una hora para continuar.'}</p><button type="button" className="primary-button" disabled={!chosen || checking} onClick={reviewSelection}>{checking ? 'Verificando horario…' : 'Revisar cambio'}</button></div>
     </>}
     {appointment && stage === 'review' && chosen && <section className="reschedule-review" aria-label="Confirmación de cambio">
       <h2>Revisa antes de confirmar</h2><p>El médico seguirá siendo <b>{appointment.availability_slots.doctors.full_name}</b>.</p>

@@ -20,3 +20,8 @@ test('quita el horario actual y horarios vencidos, conserva los futuros liberado
   ]
   assert.deepEqual(availableFutureSlots(slots, 'current', now).map(slot => slot.id), ['released', 'tomorrow'])
 })
+
+test('el cambio de día se decide con la hora de Lima', () => {
+  assert.deepEqual(limaNow(new Date('2026-12-01T04:59:59Z')), { date: '2026-11-30', time: '23:59:59' })
+  assert.deepEqual(limaNow(new Date('2026-12-01T05:00:00Z')), { date: '2026-12-01', time: '00:00:00' })
+})

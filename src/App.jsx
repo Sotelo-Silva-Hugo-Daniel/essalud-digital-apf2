@@ -9,6 +9,7 @@ import LoginPage from './features/auth/LoginPage'
 import RegisterPage from './features/auth/RegisterPage'
 import ResetPasswordPage from './features/auth/ResetPasswordPage'
 import ReschedulePage from './features/appointments/ReschedulePage'
+import { loadAvailableSlots } from './lib/availabilityApi'
 import { supabase } from './lib/supabase'
 import './App.css'
 
@@ -73,11 +74,29 @@ function DoctorPage({ booking, setBooking }) {
 
 function SchedulePage({ booking, setBooking }) {
   const navigate = useNavigate(); const [slots, setSlots] = useState([]); const [date, setDate] = useState(booking.date); const [time, setTime] = useState(booking.time); const [slotId, setSlotId] = useState(booking.slotId); const [error, setError] = useState(''); const [loading, setLoading] = useState(true)
-  useEffect(() => { if (!booking.doctor) return undefined; let active = true; supabase.from('availability_slots').select('*').eq('doctor_id', booking.doctor.id).eq('is_available', true).order('appointment_date').order('appointment_time').then(({ data, error: requestError }) => { if (!active) return; setLoading(false); if (requestError) setError(requestError.message); else setSlots(data) }); return () => { active = false } }, [booking.doctor])
+  useEffect(() => {
+    if (!booking.doctor) return undefined
+    let active = true
+    loadAvailableSlots(booking.doctor.id).then(({ slots: available, error: requestError, setupError }) => {
+      if (!active) return
+      setLoading(false)
+      if (requestError || (setupError && available.length === 0)) {
+        setError('No pudimos actualizar la agenda. Inténtalo nuevamente.')
+        return
+      }
+      setSlots(available)
+      if (!available.some(item => item.id === booking.slotId)) {
+        setDate(available[0]?.appointment_date || null)
+        setTime(null)
+        setSlotId(null)
+      }
+    })
+    return () => { active = false }
+  }, [booking.doctor, booking.slotId])
   if (!booking.doctor) return <Navigate to="/reserva/medico" replace />
   const availableDates = [...new Set(slots.map(item => item.appointment_date))]; const visibleSlots = slots.filter(item => item.appointment_date === date); const monthLabel = date ? new Intl.DateTimeFormat('es-PE', { month: 'long', year: 'numeric' }).format(new Date(`${date}T12:00:00`)).replace(/^./, letter => letter.toUpperCase()) : 'Fechas disponibles'
   const chooseDate = value => { setDate(value); setTime(null); setSlotId(null) }; const chooseSlot = item => { setTime(item.appointment_time); setSlotId(item.id) }
-  return <Layout><main id="contenido-principal" tabIndex="-1" className="booking-page"><BackLink to="/reserva/medico">Cambiar médico</BackLink><h1>Elija fecha y hora</h1><Progress step={3} /><div className="selected-provider"><Avatar person={booking.doctor} /><span><b>{booking.doctor.name}</b><small>{booking.doctor.specialty} — Teleconsulta</small></span></div>{loading ? <Loading /> : error ? <DataError message={error} /> : availableDates.length === 0 ? <DataError message="No hay horarios disponibles para este médico." /> : <><section className="calendar" aria-labelledby="fecha-disponible"><b id="fecha-disponible">{monthLabel}</b><p className="calendar-help">Elige una de las fechas con atención disponible.</p><div className="date-row" role="radiogroup" aria-label="Fechas disponibles">{availableDates.map(item => <button type="button" role="radio" aria-checked={date === item} aria-label={formatDate(item)} className={date === item ? 'active' : ''} key={item} onClick={() => chooseDate(item)}><small aria-hidden="true">{dateShort(item).split(' ')[0]}</small><span aria-hidden="true">{new Date(`${item}T12:00:00`).getDate()}</span></button>)}</div></section><p className="section-title" id="horas-disponibles">HORAS DISPONIBLES</p><div className="time-grid" role="radiogroup" aria-labelledby="horas-disponibles">{visibleSlots.map(item => <button type="button" role="radio" aria-checked={slotId === item.id} className={slotId === item.id ? 'active' : ''} key={item.id} onClick={() => chooseSlot(item)}>{formatTime(item.appointment_time)}</button>)}</div><div className="sticky-action" aria-live="polite"><span><span aria-hidden="true">▣ </span>Seleccionado: <b>{date && time ? `${formatDate(date)} — ${formatTime(time)}` : 'Elige un horario'}</b></span><button type="button" className="primary-button" disabled={!slotId} onClick={() => { setBooking({ ...booking, slotId, date, time }); navigate('/reserva/revision') }}>Continuar <span aria-hidden="true">→</span></button></div></>}</main></Layout>
+  return <Layout><main id="contenido-principal" tabIndex="-1" className="booking-page"><BackLink to="/reserva/medico">Cambiar médico</BackLink><h1>Elija fecha y hora</h1><Progress step={3} /><div className="selected-provider"><Avatar person={booking.doctor} /><span><b>{booking.doctor.name}</b><small>{booking.doctor.specialty} — Teleconsulta</small></span></div>{loading ? <Loading /> : error ? <DataError message={error} /> : availableDates.length === 0 ? <DataError message="No hay horarios disponibles para este médico." /> : <><section className="calendar" aria-labelledby="fecha-disponible"><b id="fecha-disponible">{monthLabel}</b><p className="calendar-help">Elige una fecha con atención disponible. Desliza para ver más fechas.</p><div className="date-row" role="radiogroup" aria-label="Fechas disponibles">{availableDates.map(item => <button type="button" role="radio" aria-checked={date === item} aria-label={formatDate(item)} className={date === item ? 'active' : ''} key={item} onClick={() => chooseDate(item)}><small aria-hidden="true">{dateShort(item).split(' ')[0]}</small><span aria-hidden="true">{new Date(`${item}T12:00:00`).getDate()}</span></button>)}</div></section><p className="section-title" id="horas-disponibles">HORAS DISPONIBLES</p><div className="time-grid" role="radiogroup" aria-labelledby="horas-disponibles">{visibleSlots.map(item => <button type="button" role="radio" aria-checked={slotId === item.id} className={slotId === item.id ? 'active' : ''} key={item.id} onClick={() => chooseSlot(item)}>{formatTime(item.appointment_time)}</button>)}</div><div className="sticky-action" aria-live="polite"><span><span aria-hidden="true">▣ </span>Seleccionado: <b>{date && time ? `${formatDate(date)} — ${formatTime(time)}` : 'Elige un horario'}</b></span><button type="button" className="primary-button" disabled={!slotId} onClick={() => { setBooking({ ...booking, slotId, date, time }); navigate('/reserva/revision') }}>Continuar <span aria-hidden="true">→</span></button></div></>}</main></Layout>
 }
 
 function ReviewPage({ booking, setBooking, setAppointment }) {
